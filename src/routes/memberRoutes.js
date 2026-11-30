@@ -48,14 +48,14 @@ async function getNextMemberNumber(tx, organizationId) {
             MAX(
                 (regexp_match(
                     UPPER(COALESCE("MemberNo", "MemberNumber")),
-                    '^M([0-9]+)$'
+                    '^[A-Z]*([0-9]+)$'
                 ))[1]::integer
             ),
             0
         ) + 1 AS "NextNumber"
         FROM "Members"
         WHERE "OrganizationId" = $1
-          AND UPPER(COALESCE("MemberNo", "MemberNumber")) ~ '^M[0-9]+$'
+          AND UPPER(COALESCE("MemberNo", "MemberNumber")) ~ '^[A-Z]*[0-9]+$'
     `, [organizationId]);
 
     return `M${String(result.rows[0].NextNumber).padStart(3, '0')}`;
@@ -513,4 +513,3 @@ router.delete(
 );
 
 module.exports = router;
-
