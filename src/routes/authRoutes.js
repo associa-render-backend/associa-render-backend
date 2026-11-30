@@ -279,10 +279,17 @@ async function ensureDemoAccount() {
             const passwordHash = await bcrypt.hash(randomUUID(), 12);
             user = await tx.query(`
                 INSERT INTO "AdminUsers" ("OrganizationId", "FullName", "Email", "PasswordHash", "Role", "Status", "CreatedAt")
-                VALUES ($1, 'Associa Demo Viewer', $2, $3, 'VIEWER', 'ACTIVE', CURRENT_TIMESTAMP)
+                VALUES ($1, 'Associa Demo Viewer', $2, $3, 'ADMIN', 'ACTIVE', CURRENT_TIMESTAMP)
                 RETURNING "Id", "OrganizationId", "FullName", "Email", "Role", "Status", "MemberId"
             `, [organizationId, DEMO_EMAIL, passwordHash]);
         }
+        await tx.query(`
+            UPDATE "AdminUsers"
+            SET "Role" = 'ADMIN', "Status" = 'ACTIVE', "UpdatedAt" = CURRENT_TIMESTAMP
+            WHERE "Id" = $1
+        `, [user.rows[0].Id]);
+        user.rows[0].Role = 'ADMIN';
+        user.rows[0].Status = 'ACTIVE';
         return user.rows[0];
     });
 }
