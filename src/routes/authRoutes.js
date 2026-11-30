@@ -203,6 +203,103 @@ FOR UPDATE
     }
 });
 
+const DEMO_ORGANIZATION_SHORT_NAME = 'ASSOCIA-DEMO';
+const DEMO_EMAIL = 'demo@demo.associa.app';
+
+async function ensureDemoAccount() {
+    return db.transaction(async tx => {
+        let organization = await tx.query(`
+            SELECT "Id", "Name" FROM "Organizations"
+            WHERE "ShortName" = $1
+            LIMIT 1
+            FOR UPDATE
+        `, [DEMO_ORGANIZATION_SHORT_NAME]);
+
+        if (!organization.rows[0]) {
+            organization = await tx.query(`
+                INSERT INTO "Organizations" ("Name", "ShortName", "OrganizationType", "Status", "CreatedAt")
+                VALUES ('Associa Demo Association', $1, 'Association', 'ACTIVE', CURRENT_TIMESTAMP)
+                RETURNING "Id", "Name"
+            `, [DEMO_ORGANIZATION_SHORT_NAME]);
+        }
+
+        const organizationId = organization.rows[0].Id;
+        await tx.query(`
+            INSERT INTO "AssociationSettings" ("OrganizationId", "AssociationName", "Slogan", "PrimaryColor", "AccentColor", "CreatedAt")
+            VALUES ($1, 'Associa Demo Association', 'A fictional association for product exploration', '#0F4C81', '#008A5B', CURRENT_TIMESTAMP)
+            ON CONFLICT ("OrganizationId") DO NOTHING
+        `, [organizationId]);
+
+        const memberCount = await tx.query(`SELECT COUNT(*) AS "Count" FROM "Members" WHERE "OrganizationId" = $1`, [organizationId]);
+        if (Number(memberCount.rows[0].Count || 0) === 0) {
+            const members = await tx.query(`
+                INSERT INTO "Members" ("OrganizationId", "MemberNumber", "MemberNo", "FullName", "Surname", "FirstName", "Phone", "Email", "Status", "CreatedAt")
+                VALUES
+                    ($1, 'D001', 'D001', 'Amina Bello', 'Bello', 'Amina', '08000000001', 'amina@example.test', 'ACTIVE', CURRENT_TIMESTAMP),
+                    ($1, 'D002', 'D002', 'Chidi Okafor', 'Okafor', 'Chidi', '08000000002', 'chidi@example.test', 'ACTIVE', CURRENT_TIMESTAMP),
+                    ($1, 'D003', 'D003', 'Fatima Yusuf', 'Yusuf', 'Fatima', '08000000003', 'fatima@example.test', 'ACTIVE', CURRENT_TIMESTAMP)
+                RETURNING "Id", "MemberNo"
+            `, [organizationId]);
+            const byNo = Object.fromEntries(members.rows.map(member => [member.MemberNo, member.Id]));
+            await tx.query(`
+                INSERT INTO "Obligations" ("OrganizationId", "MemberId", "AssignmentType", "ObligationType", "Description", "AmountDue", "Balance", "DueDate", "Status", "CreatedAt")
+                VALUES
+                    ($1, $2, 'INDIVIDUAL', 'DUES', '2026 Membership Dues', 25000, 25000, CURRENT_DATE + INTERVAL '30 days', 'UNPAID', CURRENT_TIMESTAMP),
+                    ($1, $3, 'INDIVIDUAL', 'LEVY', 'Community Development Levy', 40000, 40000, CURRENT_DATE + INTERVAL '45 days', 'UNPAID', CURRENT_TIMESTAMP),
+                    ($1, $4, 'INDIVIDUAL', 'DUES', '2026 Membership Dues', 25000, 25000, CURRENT_DATE + INTERVAL '30 days', 'UNPAID', CURRENT_TIMESTAMP)
+            `, [organizationId, byNo.D001, byNo.D002, byNo.D003]);
+            await tx.query(`
+                INSERT INTO "Payments" ("OrganizationId", "MemberId", "Amount", "AmountPaid", "PaymentReference", "Reference", "PaymentDate", "PaymentMethod", "Description", "Status", "CreatedAt")
+                VALUES ($1, $2, 15000, 15000, 'DEMO-001', 'DEMO-001', CURRENT_DATE - INTERVAL '5 days', 'Transfer', 'Sample membership payment', 'POSTED', CURRENT_TIMESTAMP)
+            `, [organizationId, byNo.D001]);
+        }
+
+        let plan = await tx.query(`SELECT "Id" FROM "SubscriptionPlans" WHERE "PlanCode" = 'DEMO' LIMIT 1`);
+        if (!plan.rows[0]) {
+            plan = await tx.query(`
+                INSERT INTO "SubscriptionPlans" ("PlanCode", "PlanName", "Description", "MonthlyPrice", "AnnualPrice", "IsActive", "CreatedAt")
+                VALUES ('DEMO', 'Demo', 'Read-only public demonstration plan.', 0, 0, TRUE, CURRENT_TIMESTAMP)
+                RETURNING "Id"
+            `);
+        }
+        const planId = plan.rows[0].Id;
+        await tx.query(`
+            INSERT INTO "FeatureEntitlements" ("PlanId", "FeatureCode", "FeatureName", "IsEnabled", "CreatedAt")
+            SELECT $1, code, code, TRUE, CURRENT_TIMESTAMP
+            FROM unnest(ARRAY['MEMBERS','CAMPAIGNS','PAYMENTS','MEMBER_STATEMENTS','TREASURER_REPORTS','AUDIT_TRAIL']::text[]) AS code
+            ON CONFLICT ("PlanId", "FeatureCode") DO NOTHING
+        `, [planId]);
+        const subscription = await tx.query(`SELECT "Id" FROM "OrganizationSubscriptions" WHERE "OrganizationId" = $1 AND "Status" = 'ACTIVE' LIMIT 1`, [organizationId]);
+        if (!subscription.rows[0]) {
+            await tx.query(`INSERT INTO "OrganizationSubscriptions" ("OrganizationId", "PlanId", "Status", "StartDate", "CreatedAt") VALUES ($1, $2, 'ACTIVE', CURRENT_DATE, CURRENT_TIMESTAMP)`, [organizationId, planId]);
+        }
+
+        let user = await tx.query(`SELECT "Id", "OrganizationId", "FullName", "Email", "Role", "Status", "MemberId" FROM "AdminUsers" WHERE LOWER("Email") = $1 LIMIT 1 FOR UPDATE`, [DEMO_EMAIL]);
+        if (!user.rows[0]) {
+            const passwordHash = await bcrypt.hash(randomUUID(), 12);
+            user = await tx.query(`
+                INSERT INTO "AdminUsers" ("OrganizationId", "FullName", "Email", "PasswordHash", "Role", "Status", "CreatedAt")
+                VALUES ($1, 'Associa Demo Viewer', $2, $3, 'VIEWER', 'ACTIVE', CURRENT_TIMESTAMP)
+                RETURNING "Id", "OrganizationId", "FullName", "Email", "Role", "Status", "MemberId"
+            `, [organizationId, DEMO_EMAIL, passwordHash]);
+        }
+        return user.rows[0];
+    });
+}
+
+router.post('/demo-login', async (req, res) => {
+    try {
+        const user = await ensureDemoAccount();
+        const sessionId = randomUUID();
+        await ensureAuthSessionSchema();
+        await db.transaction(async tx => createSession(tx, user.Id, sessionId));
+        const token = jwt.sign({ id:user.Id, fullName:user.FullName, email:user.Email, role:normalizeRole(user.Role), organizationId:user.OrganizationId, sessionId, memberId:null, demo:true }, process.env.JWT_SECRET, { expiresIn:'2h' });
+        res.json({ success:true, token, user:{ id:user.Id, fullName:user.FullName, email:user.Email, role:normalizeRole(user.Role), organizationId:user.OrganizationId, memberId:null, demo:true } });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ success:false, message:'Unable to start the demo at this time.' });
+    }
+});
 router.post('/login', async (req, res) => {
     try {
         const email = String(req.body.Email || req.body.email || '').trim().toLowerCase();
@@ -479,7 +576,6 @@ router.put('/users/:id', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'),
         const fullName = String(req.body.FullName || '').trim();
         const email = String(req.body.Email || '').trim().toLowerCase();
         const role = normalizeRole(req.body.Role);
-        const memberId = req.body.MemberId || req.body.memberId || null;
         const actorRole = normalizeRole(req.user?.role);
 
         if (!fullName || !email || !role) {
@@ -495,7 +591,7 @@ router.put('/users/:id', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'),
         }
 
         const beforeResult = await db.query(`
-            SELECT "Id", "OrganizationId", "FullName", "Email", "Role", "Status", "MemberId"
+            SELECT "Id", "OrganizationId", "FullName", "Email", "Role", "Status"
             FROM "AdminUsers"
             WHERE "Id" = $1
             LIMIT 1
@@ -527,33 +623,15 @@ router.put('/users/:id', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'),
             return res.status(409).json({ success:false, message:'Email already exists' });
         }
 
-        let linkedMemberId = null;
-        if (role === 'MEMBER') {
-            linkedMemberId = memberId || beforeUser.MemberId;
-            if (!linkedMemberId) {
-                return res.status(400).json({ success:false, message:'Select the member for this member account' });
-            }
-
-            const memberResult = await db.query(`
-                SELECT "Id" FROM "Members"
-                WHERE "Id" = $1 AND "OrganizationId" = $2
-                LIMIT 1
-            `, [linkedMemberId, beforeUser.OrganizationId]);
-            if (memberResult.rows.length === 0) {
-                return res.status(400).json({ success:false, message:'Selected member does not belong to this organization' });
-            }
-        }
-
         await db.query(`
             UPDATE "AdminUsers"
             SET
                 "FullName" = $1,
                 "Email" = $2,
                 "Role" = $3,
-                "MemberId" = $4,
                 "UpdatedAt" = CURRENT_TIMESTAMP
-            WHERE "Id" = $5
-        `, [fullName, email, role, linkedMemberId, userId]);
+            WHERE "Id" = $4
+        `, [fullName, email, role, userId]);
 
         await writeAuditEvent({
             req,
@@ -583,7 +661,7 @@ router.put('/users/:id/status', authMiddleware, authorizeRoles('SUPER_ADMIN', 'A
         }
 
         const beforeResult = await db.query(`
-            SELECT "Id", "OrganizationId", "FullName", "Email", "Role", "Status", "MemberId"
+            SELECT "Id", "OrganizationId", "FullName", "Email", "Role", "Status"
             FROM "AdminUsers"
             WHERE "Id" = $1
             LIMIT 1
@@ -643,7 +721,7 @@ router.put('/users/:id/reset-password', authMiddleware, authorizeRoles('SUPER_AD
         }
 
         const beforeResult = await db.query(`
-            SELECT "Id", "OrganizationId", "FullName", "Email", "Role", "Status", "MemberId"
+            SELECT "Id", "OrganizationId", "FullName", "Email", "Role", "Status"
             FROM "AdminUsers"
             WHERE "Id" = $1
             LIMIT 1
