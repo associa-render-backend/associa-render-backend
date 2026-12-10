@@ -549,6 +549,25 @@ async function activatePurchase(reference, providerPayload) {
     if (purchase.Status === 'PAID') {
         return purchase;
     }
+    if (purchase.Status !== 'PENDING') {
+        const error = new Error('This subscription purchase was cancelled and cannot be activated.');
+        error.statusCode = 409;
+        throw error;
+    }
+
+    const organization = await db.query(`
+        SELECT "Id"
+        FROM "Organizations"
+        WHERE "Id" = $1
+          AND COALESCE("IsArchived", FALSE) = FALSE
+        LIMIT 1
+    `, [purchase.OrganizationId]);
+
+    if (organization.rows.length === 0) {
+        const error = new Error('This organization has been archived and cannot activate a subscription.');
+        error.statusCode = 409;
+        throw error;
+    }
 
     const paidAmount =
         Number(providerPayload?.data?.amount || 0) / 100;
@@ -759,4 +778,3 @@ router.post('/webhooks/paystack', async (req, res) => {
 });
 
 module.exports = router;
-
