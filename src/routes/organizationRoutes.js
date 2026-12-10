@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const router = express.Router();
 
 const db = require('../db');
@@ -19,7 +19,7 @@ function normalizeText(value, maxLength) {
 }
 
 function isUuid(value) {
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{12}$/i
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
         .test(String(value || ''));
 }
 
@@ -410,6 +410,89 @@ router.post('/:id/archive-empty-duplicate', authMiddleware, authorizeRoles('SUPE
     }
 });
 
+router.post('/:id/archive-unstarted-trial', authMiddleware, authorizeRoles('SUPER_ADMIN'), async (req, res) => {
+    try {
+        const organizationId = req.params.id;
+        if (!isUuid(organizationId)) {
+            return res.status(400).json({ success:false, message:'Invalid organization ID' });
+        }
+
+        const confirmation = String(req.body?.confirmation || '').trim();
+        const expectedConfirmation = `ARCHIVE TRIAL ${organizationId}`;
+        if (confirmation !== expectedConfirmation) {
+            return res.status(400).json({ success:false, message:`Confirmation must be exactly: ${expectedConfirmation}` });
+        }
+
+        const reason = normalizeText(req.body?.reason || 'Archived unstarted trial organization', 500);
+        const result = await db.transaction(async tx => {
+            const status = await tx.query(`
+                SELECT
+                    o."Id", o."Name", COALESCE(o."IsArchived", FALSE) AS "IsArchived",
+                    (SELECT COUNT(*) FROM "AdminUsers" u WHERE u."OrganizationId" = o."Id") AS "TotalUsers",
+                    (SELECT COUNT(*) FROM "Members" m WHERE m."OrganizationId" = o."Id") AS "TotalMembers",
+                    (SELECT COUNT(*) FROM "Payments" p WHERE p."OrganizationId" = o."Id") AS "TotalPayments",
+                    (SELECT COUNT(*) FROM "Obligations" ob WHERE ob."OrganizationId" = o."Id") AS "TotalObligations",
+                    (SELECT COUNT(*) FROM "FinancialTransactions" ft WHERE ft."OrganizationId" = o."Id") AS "TotalCashbookEntries",
+                    (SELECT COUNT(*) FROM "Campaigns" c WHERE c."OrganizationId" = o."Id") AS "TotalCampaigns",
+                    (SELECT COUNT(*) FROM "ExportRecords" er WHERE er."OrganizationId" = o."Id") AS "TotalExports",
+                    (SELECT COUNT(*) FROM "BankReconciliations" b WHERE b."OrganizationId" = o."Id") AS "TotalReconciliations",
+                    (SELECT COUNT(*) FROM "SubscriptionPurchases" sp WHERE sp."OrganizationId" = o."Id" AND sp."Status" = 'PAID') AS "PaidPurchases",
+                    (SELECT COUNT(*) FROM "OrganizationSubscriptions" os WHERE os."OrganizationId" = o."Id" AND os."Status" <> 'TRIAL') AS "NonTrialSubscriptions"
+                FROM "Organizations" o
+                WHERE o."Id" = $1
+                FOR UPDATE
+            `, [organizationId]);
+
+            if (status.rows.length === 0) {
+                const error = new Error('Organization not found');
+                error.statusCode = 404;
+                throw error;
+            }
+
+            const row = status.rows[0];
+            if (row.IsArchived) {
+                const error = new Error('Organization is already archived');
+                error.statusCode = 409;
+                throw error;
+            }
+
+            const blockers = {
+                users:Number(row.TotalUsers || 0), members:Number(row.TotalMembers || 0),
+                payments:Number(row.TotalPayments || 0), obligations:Number(row.TotalObligations || 0),
+                cashbookEntries:Number(row.TotalCashbookEntries || 0), campaigns:Number(row.TotalCampaigns || 0),
+                exports:Number(row.TotalExports || 0), reconciliations:Number(row.TotalReconciliations || 0),
+                paidPurchases:Number(row.PaidPurchases || 0), nonTrialSubscriptions:Number(row.NonTrialSubscriptions || 0)
+            };
+            const canArchive = blockers.users <= 1 && blockers.members === 0 && blockers.payments === 0 &&
+                blockers.obligations === 0 && blockers.cashbookEntries === 0 && blockers.campaigns === 0 &&
+                blockers.exports === 0 && blockers.reconciliations === 0 && blockers.paidPurchases === 0 &&
+                blockers.nonTrialSubscriptions === 0;
+
+            if (!canArchive) {
+                const error = new Error('This organization is no longer an unstarted trial and cannot be archived by this action');
+                error.statusCode = 409;
+                error.data = blockers;
+                throw error;
+            }
+
+            await tx.query(`UPDATE "SubscriptionPurchases" SET "Status" = 'CANCELLED', "UpdatedAt" = CURRENT_TIMESTAMP WHERE "OrganizationId" = $1 AND "Status" <> 'PAID'`, [organizationId]);
+            await tx.query(`UPDATE "OrganizationSubscriptions" SET "Status" = 'CANCELLED', "UpdatedAt" = CURRENT_TIMESTAMP WHERE "OrganizationId" = $1 AND "Status" = 'TRIAL'`, [organizationId]);
+            await tx.query(`UPDATE "AdminUsers" SET "Status" = 'INACTIVE', "UpdatedAt" = CURRENT_TIMESTAMP WHERE "OrganizationId" = $1`, [organizationId]);
+            await tx.query(`UPDATE "Organizations" SET "IsArchived" = TRUE, "ArchivedAt" = CURRENT_TIMESTAMP, "ArchivedBy" = $2, "ArchiveReason" = $3, "UpdatedAt" = CURRENT_TIMESTAMP WHERE "Id" = $1`, [organizationId, req.user?.id || null, reason]);
+            return { row, blockers };
+        });
+
+        await writeAuditEvent({
+            req, organizationId, action:'ARCHIVE', entityType:'ORGANIZATION', entityId:organizationId,
+            summary:`Unstarted trial organization ${result.row.Name} archived`, beforeData:result.row,
+            afterData:{ id:organizationId, isArchived:true, reason, cancelledTrial:true }
+        });
+        res.json({ success:true, message:'Unstarted trial organization archived successfully' });
+    } catch (err) {
+        console.error(err);
+        res.status(err.statusCode || 500).json({ success:false, message:err.message || 'Unable to archive unstarted trial organization', data:err.data || null });
+    }
+});
 router.get('/:id', authMiddleware, async (req, res) => {
     try {
         const role = normalizeRole(req.user?.role);
