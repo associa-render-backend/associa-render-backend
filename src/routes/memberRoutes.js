@@ -411,6 +411,73 @@ router.put(
     }
 );
 
+router.put(
+    '/:id/status',
+    authorizeRoles(
+        'SUPER_ADMIN',
+        'ADMIN'
+    ),
+    async (req, res) => {
+        try {
+            const status = String(
+                req.body.Status || req.body.status || ''
+            ).trim().toUpperCase();
+
+            if (!['ACTIVE', 'INACTIVE', 'DEAD'].includes(status)) {
+                return res.status(400).json({
+                    success:false,
+                    message:'Status must be ACTIVE, INACTIVE, or DEAD'
+                });
+            }
+
+            const existing = await db.query(`
+                SELECT *
+                FROM "Members"
+                WHERE "Id" = $1
+                  AND "OrganizationId" = $2
+                LIMIT 1
+            `, [req.params.id, req.organizationId]);
+
+            if (existing.rows.length === 0) {
+                return res.status(404).json({
+                    success:false,
+                    message:'Member not found'
+                });
+            }
+
+            await db.query(`
+                UPDATE "Members"
+                SET "Status" = $1
+                WHERE "Id" = $2
+                  AND "OrganizationId" = $3
+            `, [status, req.params.id, req.organizationId]);
+
+            const member = existing.rows[0];
+            await safeAudit({
+                req,
+                organizationId:req.organizationId,
+                action:'STATUS_CHANGE',
+                entityType:'MEMBER',
+                entityId:req.params.id,
+                summary:`Member ${member.MemberNo || req.params.id} status changed from ${member.Status || 'ACTIVE'} to ${status}`,
+                beforeData:{ id:member.Id, status:member.Status || 'ACTIVE' },
+                afterData:{ id:member.Id, status }
+            });
+
+            res.json({
+                success:true,
+                message:`Member status changed to ${status}`
+            });
+        } catch (err) {
+            console.error(err);
+            res.status(500).json({
+                success:false,
+                message:'Unable to update member status'
+            });
+        }
+    }
+);
+
 router.delete(
     '/:id',
     authorizeRoles(
