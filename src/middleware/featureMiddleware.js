@@ -7,10 +7,11 @@ function requireFeature(featureCode) {
                 return next();
             }
 
-            if (!req.subscription?.PlanId) {
+            if (!req.subscription?.PlanId || String(req.subscription?.Status || '').toUpperCase() === 'EXPIRED') {
                 return res.status(403).json({
                     success:false,
-                    message:'Subscription must be validated before checking plan features'
+                    code:'SUBSCRIPTION_REQUIRED',
+                    message:'An active subscription is required for this feature.'
                 });
             }
 
