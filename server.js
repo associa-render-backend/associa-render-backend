@@ -33,6 +33,8 @@ const bankReconciliationRoutes = require('./src/routes/bankReconciliationRoutes'
 const subscriptionPurchaseRoutes = require('./src/routes/subscriptionPurchaseRoutes');
 const publicSignupRoutes = require('./src/routes/publicSignupRoutes');
 const memberPortalRoutes = require('./src/routes/memberPortalRoutes');
+const demoAccessGuard = require('./src/middleware/demoAccessGuard');
+const stagingAccessGuard = require('./src/middleware/stagingAccessGuard');
 
 const app = express();
 
@@ -55,6 +57,8 @@ const logoUploadPath = path.join(uploadsRoot, 'logo');
 fs.mkdirSync(logoUploadPath, { recursive: true });
 
 app.set('trust proxy', 1);
+
+app.use(stagingAccessGuard);
 
 app.use(cors({
     origin: (origin, callback) => {
@@ -82,6 +86,7 @@ app.use(
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(demoAccessGuard);
 
 app.use('/uploads', express.static(uploadsRoot));
 
