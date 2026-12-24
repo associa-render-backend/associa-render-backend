@@ -73,7 +73,6 @@ async function resolveSubscriptionState(db, organizationId) {
             UPDATE "OrganizationSubscriptions"
             SET
                 "Status" = 'EXPIRED',
-                "PlanId" = $2,
                 "UpdatedAt" = CURRENT_TIMESTAMP
             WHERE "OrganizationId" = $1
               AND (
@@ -87,24 +86,26 @@ async function resolveSubscriptionState(db, organizationId) {
                         AND "TrialEndsAt" IS NOT NULL
                         AND "TrialEndsAt" < CURRENT_TIMESTAMP)
               )
-        `, [organizationId, expiredPlan.Id]);
+        `, [organizationId]);
 
         await tx.query(`
             UPDATE "OrganizationSubscriptions"
             SET
                 "Status" = 'EXPIRED',
-                "PlanId" = $2,
                 "UpdatedAt" = CURRENT_TIMESTAMP
             WHERE "OrganizationId" = $1
-              AND (
-                    "Status" = 'EXPIRED'
-                 OR "Status" = 'TRIAL'
-              )
-              AND "PlanId" <> $2
-        `, [organizationId, expiredPlan.Id]);
+              AND "Status" = 'TRIAL'
+        `, [organizationId]);
 
         const current = await tx.query(selectSubscriptionSql(), [organizationId]);
-        if (current.rows[0]) return current.rows[0];
+        if (current.rows[0]) {
+            if (current.rows[0].Status === 'EXPIRED') {
+                return { ...current.rows[0], PreviousPlanId: current.rows[0].PlanId,
+                    PlanId: expiredPlan.Id, PlanCode: expiredPlan.PlanCode,
+                    PlanName: expiredPlan.PlanName };
+            }
+            return current.rows[0];
+        }
 
         await tx.query(`
             INSERT INTO "OrganizationSubscriptions"
