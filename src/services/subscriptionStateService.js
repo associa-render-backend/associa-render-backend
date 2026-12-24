@@ -1,12 +1,12 @@
-const TRIAL_PLAN_CODE = 'TRIAL';
+const EXPIRED_PLAN_CODE = 'EXPIRED';
 
-async function ensureTrialPlan(tx) {
+async function ensureExpiredPlan(tx) {
     const existing = await tx.query(`
         SELECT "Id", "PlanCode", "PlanName"
         FROM "SubscriptionPlans"
         WHERE UPPER("PlanCode") = $1
         LIMIT 1
-    `, [TRIAL_PLAN_CODE]);
+    `, [EXPIRED_PLAN_CODE]);
 
     if (existing.rows[0]) return existing.rows[0];
 
@@ -18,11 +18,11 @@ async function ensureTrialPlan(tx) {
         )
         VALUES
         (
-            $1, 'Trial', 'Baseline access while choosing a paid subscription.',
+            $1, 'Subscription required', 'Read-only account state until a paid subscription is active.',
             0, 0, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
         )
         RETURNING "Id", "PlanCode", "PlanName"
-    `, [TRIAL_PLAN_CODE]);
+    `, [EXPIRED_PLAN_CODE]);
 
     return created.rows[0];
 }
@@ -43,14 +43,13 @@ function selectSubscriptionSql() {
                     AND (s."EndDate" IS NULL OR s."EndDate" >= CURRENT_DATE))
              OR (s."Status" = 'GRACE'
                     AND (s."GraceEndsAt" IS NULL OR s."GraceEndsAt" >= CURRENT_TIMESTAMP))
-             OR (s."Status" = 'TRIAL'
-                    AND (s."TrialEndsAt" IS NULL OR s."TrialEndsAt" >= CURRENT_TIMESTAMP))
+             OR s."Status" = 'EXPIRED'
           )
         ORDER BY
             CASE s."Status"
                 WHEN 'ACTIVE' THEN 0
                 WHEN 'GRACE' THEN 1
-                WHEN 'TRIAL' THEN 2
+                WHEN 'EXPIRED' THEN 2
                 ELSE 3
             END,
             s."EndDate" DESC NULLS LAST,
@@ -68,9 +67,14 @@ async function resolveSubscriptionState(db, organizationId) {
             FOR UPDATE
         `, [organizationId]);
 
+        const expiredPlan = await ensureExpiredPlan(tx);
+
         await tx.query(`
             UPDATE "OrganizationSubscriptions"
-            SET "Status" = 'EXPIRED', "UpdatedAt" = CURRENT_TIMESTAMP
+            SET
+                "Status" = 'EXPIRED',
+                "PlanId" = $2,
+                "UpdatedAt" = CURRENT_TIMESTAMP
             WHERE "OrganizationId" = $1
               AND (
                     ("Status" = 'ACTIVE'
@@ -83,12 +87,25 @@ async function resolveSubscriptionState(db, organizationId) {
                         AND "TrialEndsAt" IS NOT NULL
                         AND "TrialEndsAt" < CURRENT_TIMESTAMP)
               )
-        `, [organizationId]);
+        `, [organizationId, expiredPlan.Id]);
+
+        await tx.query(`
+            UPDATE "OrganizationSubscriptions"
+            SET
+                "Status" = 'EXPIRED',
+                "PlanId" = $2,
+                "UpdatedAt" = CURRENT_TIMESTAMP
+            WHERE "OrganizationId" = $1
+              AND (
+                    "Status" = 'EXPIRED'
+                 OR "Status" = 'TRIAL'
+              )
+              AND "PlanId" <> $2
+        `, [organizationId, expiredPlan.Id]);
 
         const current = await tx.query(selectSubscriptionSql(), [organizationId]);
         if (current.rows[0]) return current.rows[0];
 
-        const trialPlan = await ensureTrialPlan(tx);
         await tx.query(`
             INSERT INTO "OrganizationSubscriptions"
             (
@@ -97,17 +114,17 @@ async function resolveSubscriptionState(db, organizationId) {
             )
             VALUES
             (
-                $1, $2, 'TRIAL', CURRENT_DATE,
+                $1, $2, 'EXPIRED', CURRENT_DATE,
                 NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
             )
-        `, [organizationId, trialPlan.Id]);
+        `, [organizationId, expiredPlan.Id]);
 
-        const trial = await tx.query(selectSubscriptionSql(), [organizationId]);
-        if (!trial.rows[0]) {
-            throw new Error('Unable to establish trial subscription access');
+        const expired = await tx.query(selectSubscriptionSql(), [organizationId]);
+        if (!expired.rows[0]) {
+            throw new Error('Unable to establish expired subscription access');
         }
 
-        return trial.rows[0];
+        return expired.rows[0];
     });
 }
 
