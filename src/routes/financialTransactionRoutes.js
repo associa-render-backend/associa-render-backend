@@ -4,6 +4,9 @@ const router = express.Router();
 const db = require('../db');
 
 const authMiddleware = require('../middleware/authMiddleware');
+const checkSubscription = require('../middleware/subscriptionMiddleware');
+const requireFeature = require('../middleware/featureMiddleware');
+const FEATURES = require('../config/features');
 
 const {
     authorizeRoles,
@@ -61,6 +64,8 @@ async function getOpeningBalanceSettings(organizationId, runner = db) {
 router.use(
     authMiddleware,
     requireOrganization,
+    checkSubscription,
+    requireFeature(FEATURES.PAYMENTS),
     requirePermission('cashbook.view')
 );
 

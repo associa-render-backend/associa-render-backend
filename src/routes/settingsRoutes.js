@@ -7,6 +7,9 @@ const crypto = require('crypto');
 const db = require('../db');
 
 const authMiddleware = require('../middleware/authMiddleware');
+const checkSubscription = require('../middleware/subscriptionMiddleware');
+const requireFeature = require('../middleware/featureMiddleware');
+const FEATURES = require('../config/features');
 
 const {
     authorizeRoles,
@@ -148,6 +151,8 @@ router.post(
     '/upload-logo',
     authMiddleware,
     requireOrganization,
+    checkSubscription,
+    requireFeature(FEATURES.MEMBERS),
     authorizeRoles('SUPER_ADMIN', 'ADMIN'),
     upload.single('logo'),
     async (req, res) => {
@@ -204,6 +209,8 @@ router.post(
     '/',
     authMiddleware,
     requireOrganization,
+    checkSubscription,
+    requireFeature(FEATURES.MEMBERS),
     authorizeRoles('SUPER_ADMIN', 'ADMIN'),
     async (req, res) => {
         try {

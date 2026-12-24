@@ -14,6 +14,9 @@ function isBankReconciliationMethod(paymentMethod) {
 }
 
 const authMiddleware = require('../middleware/authMiddleware');
+const checkSubscription = require('../middleware/subscriptionMiddleware');
+const requireFeature = require('../middleware/featureMiddleware');
+const FEATURES = require('../config/features');
 
 const {
     requireOrganization,
@@ -23,6 +26,8 @@ const {
 router.use(
     authMiddleware,
     requireOrganization,
+    checkSubscription,
+    requireFeature(FEATURES.TREASURER_REPORTS),
     requirePermission('treasurerReports.view')
 );
 

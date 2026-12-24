@@ -3,10 +3,13 @@ const router = express.Router();
 
 const db = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
+const checkSubscription = require('../middleware/subscriptionMiddleware');
+const requireFeature = require('../middleware/featureMiddleware');
+const FEATURES = require('../config/features');
 const { authorizeRoles, requireOrganization, requirePermission } = require('../middleware/authorizationMiddleware');
 const { writeAuditEvent } = require('../services/auditService');
 
-router.use(authMiddleware, requireOrganization, requirePermission('bankReconciliation.view'));
+router.use(authMiddleware, requireOrganization, checkSubscription, requireFeature(FEATURES.TREASURER_REPORTS), requirePermission('bankReconciliation.view'));
 
 function userName(req) { return req.user?.fullName || req.user?.email || 'System User'; }
 function money(value) { return Number(value || 0); }

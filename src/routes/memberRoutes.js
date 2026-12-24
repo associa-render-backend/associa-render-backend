@@ -4,6 +4,9 @@ const router = express.Router();
 const db = require('../db');
 
 const authMiddleware = require('../middleware/authMiddleware');
+const checkSubscription = require('../middleware/subscriptionMiddleware');
+const requireFeature = require('../middleware/featureMiddleware');
+const FEATURES = require('../config/features');
 
 const {
     authorizeRoles,
@@ -16,7 +19,9 @@ const {
 
 router.use(
     authMiddleware,
-    requireOrganization
+    requireOrganization,
+    checkSubscription,
+    requireFeature(FEATURES.MEMBERS)
 );
 
 async function safeAudit(event) {

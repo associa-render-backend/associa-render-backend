@@ -8,6 +8,11 @@ const { randomUUID } = require('crypto');
 const db = require('../db');
 
 const authMiddleware = require('../middleware/authMiddleware');
+const checkSubscription = require('../middleware/subscriptionMiddleware');
+const requireFeature = require('../middleware/featureMiddleware');
+const FEATURES = require('../config/features');
+const { requireOrganization } = require('../middleware/authorizationMiddleware');
+const userManagementGuard = [requireOrganization, checkSubscription, requireFeature(FEATURES.USER_MANAGEMENT)];
 const {
     createSession,
     endSession,
@@ -441,7 +446,7 @@ router.get('/roles', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), asy
     });
 });
 
-router.post('/register', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
+router.post('/register', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), ...userManagementGuard, async (req, res) => {
     try {
         const fullName = String(req.body.FullName || req.body.fullName || '').trim();
         const email = String(req.body.Email || req.body.email || '').trim().toLowerCase();
@@ -541,7 +546,7 @@ router.post('/register', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'),
     }
 });
 
-router.get('/users', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
+router.get('/users', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), ...userManagementGuard, async (req, res) => {
     try {
         const role = normalizeRole(req.user.role);
         const selectedOrganizationId = req.headers['x-organization-id'];
@@ -577,7 +582,7 @@ router.get('/users', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), asy
     }
 });
 
-router.put('/users/:id', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
+router.put('/users/:id', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), ...userManagementGuard, async (req, res) => {
     try {
         const userId = req.params.id;
         const fullName = String(req.body.FullName || '').trim();
@@ -658,7 +663,7 @@ router.put('/users/:id', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'),
     }
 });
 
-router.put('/users/:id/status', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
+router.put('/users/:id/status', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), ...userManagementGuard, async (req, res) => {
     try {
         const userId = req.params.id;
         const status = String(req.body.Status || '').trim().toUpperCase();
@@ -718,7 +723,7 @@ router.put('/users/:id/status', authMiddleware, authorizeRoles('SUPER_ADMIN', 'A
     }
 });
 
-router.put('/users/:id/reset-password', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), async (req, res) => {
+router.put('/users/:id/reset-password', authMiddleware, authorizeRoles('SUPER_ADMIN', 'ADMIN'), ...userManagementGuard, async (req, res) => {
     try {
         const userId = req.params.id;
         const password = String(req.body.Password || '');

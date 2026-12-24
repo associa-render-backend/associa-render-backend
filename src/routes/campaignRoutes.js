@@ -3,10 +3,13 @@ const router = express.Router();
 
 const db = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
+const checkSubscription = require('../middleware/subscriptionMiddleware');
+const requireFeature = require('../middleware/featureMiddleware');
+const FEATURES = require('../config/features');
 const { authorizeRoles, requireOrganization, requirePermission } = require('../middleware/authorizationMiddleware');
 const { writeAuditEvent } = require('../services/auditService');
 
-router.use(authMiddleware, requireOrganization, requirePermission('obligations.view'));
+router.use(authMiddleware, requireOrganization, checkSubscription, requireFeature(FEATURES.CAMPAIGNS), requirePermission('obligations.view'));
 
 function clean(value, max = 255) {
     const text = String(value || '').trim();

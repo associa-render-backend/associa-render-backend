@@ -6,6 +6,9 @@ const XLSX = require('xlsx');
 
 const db = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
+const checkSubscription = require('../middleware/subscriptionMiddleware');
+const requireFeature = require('../middleware/featureMiddleware');
+const FEATURES = require('../config/features');
 const { authorizeRoles, requireOrganization } = require('../middleware/authorizationMiddleware');
 const { writeAuditEvent } = require('../services/auditService');
 const { ensureObligationReferenceSchema } = require('../services/obligationReferenceService');
@@ -13,7 +16,7 @@ const { liveAmountPaidSql, liveBalanceSql } = require('../services/obligationBal
 
 const upload = multer({ storage:multer.memoryStorage(), limits:{ fileSize:10 * 1024 * 1024 } });
 
-router.use(authMiddleware, requireOrganization, authorizeRoles('SUPER_ADMIN', 'ADMIN', 'TREASURER', 'DATA_ENTRY'));
+router.use(authMiddleware, requireOrganization, checkSubscription, requireFeature(FEATURES.BULK_UPLOAD), authorizeRoles('SUPER_ADMIN', 'ADMIN', 'TREASURER', 'DATA_ENTRY'));
 
 function normalizeExcelDate(value) {
     try {
